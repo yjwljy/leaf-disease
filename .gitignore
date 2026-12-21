@@ -1,0 +1,30 @@
+# 本机编辑器配置和环境变量
+.vscode/
+.env
+.env.*
+!.env.example
+
+# Python 虚拟环境和缓存
+/inference/venv/
+.venv/
+__pycache__/
+*.pyc
+
+# YOLO 模型权重、拍摄原图和标注图
+*.pt
+/images/
+
+# 当前程序、旧测试程序和编译中间文件
+/leaf_detect
+/camera_test
+/camera_info
+/detect_one
+*.o
+
+# SQLite 数据库及其日志和共享内存文件
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
