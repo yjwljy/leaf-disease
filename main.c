@@ -1,4 +1,5 @@
-// 程序入口：初始化公共资源，启动识别线程，等待任务完成后退出。
+// 主线程只负责初始化、创建线程、等待退出和释放公共资源。
+#include "task/task_scheduler.h"
 #include "task/yolo_detect_task.h"
 #include <curl/curl.h>
 #include <pthread.h>
@@ -7,8 +8,8 @@
 #include <string.h>
 
 /**
- * @brief 管理一次识别任务的线程和 HTTP 库生命周期。
- * @return 任务成功返回 0，初始化、线程管理或识别失败返回非零值。
+ * @brief 启动调度和识别两个线程，正常运行时持续等待。
+ * @return 初始化或线程运行异常时返回 EXIT_FAILURE。
  */
 int main(void)
 {
@@ -18,25 +19,35 @@ int main(void)
         return EXIT_FAILURE;
     }
 
-    // ② rc 记录线程操作是否成功，task_status 由子线程写回识别结果状态。
-    pthread_t yolo_thread;
-    int task_status = EXIT_FAILURE;
-    int rc = pthread_create(&yolo_thread, NULL, yolo_detect_task, &task_status);
-    if (rc != 0) {
-        fprintf(stderr, "创建识别线程失败：%s\n", strerror(rc));
+    // ② 先准备信号量和定时器，避免子线程启动时访问未初始化的资源。
+    if (scheduler_init() < 0) {
         curl_global_cleanup();
         return EXIT_FAILURE;
     }
 
-    // ③ 等待子线程结束后再读取 task_status，保证变量在子线程使用期间一直有效。
-    rc = pthread_join(yolo_thread, NULL);
+    // ③ 调度线程等待定时器，识别线程负责拍照和上传。
+    pthread_t scheduler_thread, yolo_thread;
+    int rc = pthread_create(&scheduler_thread, NULL, scheduler_run, NULL);
     if (rc != 0) {
-        // 无法确认线程已停止，避免清理它可能仍在使用的 libcurl 资源。
-        fprintf(stderr, "等待识别线程失败：%s\n", strerror(rc));
-        return EXIT_FAILURE;
+        fprintf(stderr, "创建调度线程失败：%s\n", strerror(rc));
+        goto cleanup;
     }
 
-    // ④ 所有 HTTP 请求均已结束，将任务状态返回给调用程序的终端。
+    rc = pthread_create(&yolo_thread, NULL, yolo_detect_task, NULL);
+    if (rc != 0) {
+        fprintf(stderr, "创建识别线程失败：%s\n", strerror(rc));
+    } else {
+        // ④ 正常运行时主线程阻塞在这里。只有等待或计时出错，识别线程才会返回。
+        if (pthread_join(yolo_thread, NULL) != 0)
+            return EXIT_FAILURE;
+    }
+
+    // ⑤ 识别线程未启动或已退出时，取消阻塞在 epoll_wait 的调度线程并等待回收。
+    if (pthread_cancel(scheduler_thread) != 0 || pthread_join(scheduler_thread, NULL) != 0)
+        return EXIT_FAILURE;
+
+cleanup:
+    scheduler_destroy();
     curl_global_cleanup();
-    return task_status;
+    return EXIT_FAILURE;
 }

@@ -1,5 +1,6 @@
 // YOLO 任务：拍摄原图 → 内存上传 → 显示结果 → 保存最新标注图。
 #include "yolo_detect_task.h"
+#include "task_scheduler.h"
 #include "../camera/camera.h"
 #include "../yolo/yolo.h"
 #include <glib.h>
@@ -84,15 +85,32 @@ cleanup:
     return status;
 }
 
+// 每轮结束后等待一小时。单独编译测试时可用 -DYOLO_DELAY_SECONDS=10 缩短间隔。
+#ifndef YOLO_DELAY_SECONDS
+#define YOLO_DELAY_SECONDS 3600
+#endif
+
 /**
- * @brief 识别线程入口。目前只执行一次，以后可以在这里安排定时执行。
- * @param arg 主线程传入的 int 变量地址，用于写回本次任务的退出状态。
- * @return NULL，主线程在 pthread_join 成功后读取状态变量。
+ * @brief 等待通知、执行一次识别、重新计时。一次拍照或识别失败不影响下一轮。
+ * @param arg 未使用，传 NULL。
+ * @return 仅在等待或计时失败时返回 NULL，主线程随后清理调度资源。
  */
 void *yolo_detect_task(void *arg)
 {
-    // 线程只负责何时执行，拍摄和识别的具体步骤放在 detect_once 中。
-    int *status = arg;
-    *status = detect_once();
+    (void)arg;
+
+    // ① 初始信号量为 1，首次直接通过。后续等待调度线程的 sem_post。
+    while (task_wait(TASK_YOLO) == 0) {
+        // ② 单次拍照或识别失败仍安排下一轮。
+        if (detect_once() != EXIT_SUCCESS)
+            fprintf(stderr, "本轮识别失败\n");
+
+        // ③ 本轮资源释放后再开始计时，拍照和推理耗时不计入这一小时。
+        if (task_start_timer(TASK_YOLO, YOLO_DELAY_SECONDS) < 0)
+            break;
+
+        printf("本轮结束，%u 秒后再次识别\n", (unsigned)YOLO_DELAY_SECONDS);
+        fflush(stdout);
+    }
     return NULL;
 }

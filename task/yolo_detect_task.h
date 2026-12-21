@@ -1,9 +1,8 @@
 #pragma once
 
 /**
- * @brief 拍照并调用本机 YOLO 服务一次，保存最新标注图。创建线程前需初始化 libcurl。
- * @param arg 非空 int 指针，指向主线程的状态变量，必须保持有效直到线程结束。
- *            拍照、识别和保存全部成功时写入 EXIT_SUCCESS，否则写入 EXIT_FAILURE。
- * @return NULL，任务状态通过 arg 写回。
+ * @brief 启动时立即识别，以后每轮完成再等一小时。需先初始化 libcurl 和调度器。
+ * @param arg 未使用，传 NULL。
+ * @return 等待或设置定时器失败时返回 NULL，单次识别失败仍继续调度。
  */
 void *yolo_detect_task(void *arg);
